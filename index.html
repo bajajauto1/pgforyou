@@ -1,0 +1,914 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Comfort Stay PG — Realtime Dashboard</title>
+
+  <!-- Tailwind -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <!-- Firebase (compat libraries) -->
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-database-compat.js"></script>
+
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet">
+
+  <style>
+    :root{--bg:#071024;--panel:#0f1724;--muted:#01060e;--accent:#7c3aed;--success:#10b981;--danger:#ef4444}
+    html,body{height:100%;font-family:Inter,system-ui,Segoe UI,Roboto,Arial;background:linear-gradient(180deg,#071024,#071824 40%);color:#e6eef8;margin:0}
+    .glass{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01)); border:1px solid rgba(255,255,255,0.03); border-radius:12px}
+    .pill{display:inline-block;padding:6px 10px;border-radius:999px;font-size:12px}
+    .available{background:rgba(16,185,129,0.12);color:var(--success)}
+    .occupied{background:rgba(239,68,68,0.08);color:var(--danger)}
+    button:focus,input:focus,select:focus,textarea:focus{outline:2px solid rgba(124,58,237,0.14);outline-offset:2px}
+    .mobile-hide{display:block}
+    @media(max-width:900px){.sidebar{display:none}.app-wrap{margin-left:0}.mobile-hide{display:none}.mobile-show{display:inline-block}}
+    .text-gray-300{color:#cbd5e1}
+    .text-gray-400{color:#94a3b8}
+    /* 👇 FIX: Make all text visible inside forms and tables */
+
+/* ✅ Fix: make typed text visible (black) */
+input, select, textarea {
+  color: #000 !important;             /* force black text */
+  background-color: #fff !important;  /* white background */
+}
+
+  </style>
+</head>
+<body>
+  <div class="flex min-h-screen">
+    <!-- Sidebar -->
+    <aside class="sidebar w-64 p-4 space-y-4 glass shadow-md hidden md:block">
+      <div class="flex items-center gap-3 mb-2">
+        <div style="width:44px;height:44px;border-radius:10px;background:linear-gradient(135deg,#7c3aed,#4f46e5);display:flex;align-items:center;justify-content:center;color:white;font-weight:700">CS</div>
+        <div>
+          <div class="text-lg font-bold">Comfort Stay PG</div>
+          <div class="text-xs text-gray-400">Realtime Dashboard</div>
+        </div>
+      </div>
+
+      <nav class="flex flex-col gap-1">
+        <button class="nav-btn text-sm p-2 rounded-lg text-left" data-view="dashboard">Dashboard</button>
+        <button class="nav-btn text-sm p-2 rounded-lg text-left" data-view="rooms">Rooms</button>
+        <button class="nav-btn text-sm p-2 rounded-lg text-left" data-view="tenants">Tenants</button>
+        <button class="nav-btn text-sm p-2 rounded-lg text-left" data-view="bookings">Bookings</button>
+        <button class="nav-btn text-sm p-2 rounded-lg text-left" data-view="payments">Payments</button>
+        <button class="nav-btn text-sm p-2 rounded-lg text-left" data-view="maintenance">Maintenance</button>
+        <button class="nav-btn text-sm p-2 rounded-lg text-left" data-view="notices">Notices</button>
+        <button class="nav-btn text-sm p-2 rounded-lg text-left" data-view="reports">Reports</button>
+      </nav>
+
+      <div class="mt-4 border-t pt-3 text-xs text-gray-400">
+        <div class="flex gap-2">
+          <button id="btnExport" class="flex-1 text-xs p-2 rounded-lg bg-gradient-to-r from-indigo-600 to-purple-600 text-white" data-admin>Export</button>
+          <button id="btnReset" class="text-xs p-2 rounded-lg border" data-admin>Reset</button>
+        </div>
+        <div class="mt-3">Realtime DB: sync & backup in Firebase</div>
+      </div>
+    </aside>
+
+    <!-- Main -->
+    <div class="app-wrap flex-1 p-4 md:p-8">
+      <header class="flex items-center gap-4 mb-6">
+        <button id="mobileMenu" class="mobile-show p-2 rounded-lg border">☰</button>
+        <h1 id="pageTitle" class="text-2xl font-bold">Dashboard</h1>
+
+        <div class="ml-auto flex items-center gap-3">
+          <div id="authArea" class="flex items-center gap-2"></div>
+          <label class="text-sm text-gray-400">Role</label>
+          <select id="roleSelect" class="rounded-lg border p-2 text-sm" hidden>
+            <option value="admin">Admin</option>
+            <option value="user">User</option>
+          </select>
+
+          <input id="searchInput" placeholder="Search tenants / rooms..." class="rounded-lg border p-2 text-sm w-64 mobile-hide" />
+        </div>
+      </header>
+
+      <main id="view-area" class="space-y-6"></main>
+
+      <footer class="mt-8 text-center text-xs text-gray-500">© Comfort Stay PG — Firebase Realtime demo</footer>
+    </div>
+  </div>
+
+  <!-- TEMPLATES -->
+  <template id="tpl-dashboard">
+    <div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="glass p-4">
+          <div class="text-xs text-gray-300">Total Rooms</div>
+          <div id="statRooms" class="text-2xl font-bold mt-2">0</div>
+          <div class="mt-2 text-sm text-gray-400">Available <span id="statAvail">0</span> • Occupied <span id="statOcc">0</span></div>
+        </div>
+        <div class="glass p-4">
+          <div class="text-xs text-gray-300">Active Tenants</div>
+          <div id="statTenants" class="text-2xl font-bold mt-2">0</div>
+          <div class="mt-2 text-sm text-gray-400">Pending payments: <span id="statPending">0</span></div>
+        </div>
+        <div class="glass p-4">
+          <div class="text-xs text-gray-300">Monthly Income</div>
+          <div id="statIncome" class="text-2xl font-bold mt-2">₹ 0</div>
+          <div class="mt-2 text-sm text-gray-400">Expected: <span id="statExpected">₹ 0</span></div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
+        <div class="glass p-4">
+          <h3 class="font-semibold text-gray-200">Occupancy (Available vs Occupied)</h3>
+          <div style="height:260px"><canvas id="chartOccupancy"></canvas></div>
+        </div>
+        <div class="grid grid-cols-1 gap-4">
+          <div class="glass p-4">
+            <h3 class="font-semibold text-gray-200">Monthly Revenue (6 months)</h3>
+            <div style="height:200px"><canvas id="chartRevenue"></canvas></div>
+          </div>
+          <div class="glass p-4">
+            <h3 class="font-semibold text-gray-200">Complaints Trend</h3>
+            <div style="height:140px"><canvas id="chartComplaints"></canvas></div>
+            <h3 class="font-semibold text-gray-200 mt-3">Tenants Growth</h3>
+            <div style="height:120px"><canvas id="chartTenants"></canvas></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="glass p-4 mt-4">
+        <h3 class="font-semibold text-gray-200">Recent Bookings</h3>
+        <div id="recentBookings" class="mt-3 text-sm text-gray-300">No bookings yet.</div>
+      </div>
+    </div>
+  </template>
+
+  <!-- SINGLE-FILE APP SCRIPT -->
+  <script>
+  /************************************************************************
+   * Comfort Stay PG — Single-file app with Firebase Auth + Realtime DB
+   * Replace the firebaseConfig object below with your project's config
+   ************************************************************************/
+
+  // --------- FIREBASE CONFIG (REPLACE THIS) ----------
+  const firebaseConfig = {
+    apiKey: "AIzaSyBhGsiSlIPBLdlPwKRgNd6xWBtGiiE6cCU",
+  authDomain: "pgforyou-f70b9.firebaseapp.com",
+  databaseURL: "https://pgforyou-f70b9-default-rtdb.firebaseio.com",
+  projectId: "pgforyou-f70b9",
+  storageBucket: "pgforyou-f70b9.firebasestorage.app",
+  messagingSenderId: "398184217639",
+  appId: "1:398184217639:web:cdc9e8fa450db6cf9f6202",
+  measurementId: "G-3PN1CRGFEY"
+  };
+  // ---------------------------------------------------
+
+  // initialize firebase
+  firebase.initializeApp(firebaseConfig);
+  const auth = firebase.auth();
+  const db = firebase.database();
+
+  // app state
+  let currentUser = null;
+  let currentRole = null; // 'admin' or 'user'
+  let realtimeRefs = {};  // keep references to listeners if needed
+  let charts = { occupancy:null, revenue:null, complaints:null, tenants:null };
+  let SNAP = { rooms:{}, tenants:{}, bookings:{}, payments:{}, maintenance:{}, notices:{} };
+
+  // utility helpers
+  const $ = (s,r=document) => r.querySelector(s);
+  const $$ = (s,r=document) => Array.from((r||document).querySelectorAll(s));
+  const uuid = (p='ID') => p + Date.now().toString().slice(-6) + Math.floor(Math.random()*900+100);
+
+  // convenience paths
+  const PATHS = { rooms: 'rooms', tenants: 'tenants', bookings: 'bookings', payments:'payments', maintenance:'maintenance', notices:'notices', users:'users' };
+
+  // ---------- AUTH UI ----------
+  function buildAuthUI(){
+    const authArea = $('#authArea');
+    authArea.innerHTML = '';
+
+    if(currentUser){
+      const emailSpan = document.createElement('div');
+      emailSpan.textContent = currentUser.email;
+      emailSpan.className = 'text-sm text-gray-300';
+
+      const signOutBtn = document.createElement('button');
+      signOutBtn.textContent = 'Sign out';
+      signOutBtn.className = 'p-2 rounded border text-sm';
+      signOutBtn.addEventListener('click', ()=> auth.signOut());
+
+      authArea.appendChild(emailSpan);
+      authArea.appendChild(signOutBtn);
+
+      const roleBadge = document.createElement('div');
+      roleBadge.className = 'text-sm text-gray-300 ml-2';
+      roleBadge.textContent = currentRole ? `(${currentRole})` : '';
+      authArea.appendChild(roleBadge);
+      return;
+    }
+
+    // not signed in: show sign-in / sign-up
+    const signInBtn = document.createElement('button');
+    signInBtn.textContent = 'Sign in';
+    signInBtn.className = 'p-2 rounded border text-sm';
+    signInBtn.addEventListener('click', ()=> showAuthModal('signin'));
+    const signUpBtn = document.createElement('button');
+    signUpBtn.textContent = 'Sign up';
+    signUpBtn.className = 'p-2 rounded border text-sm';
+    signUpBtn.addEventListener('click', ()=> showAuthModal('signup'));
+
+    authArea.appendChild(signInBtn);
+    authArea.appendChild(signUpBtn);
+  }
+
+  function showAuthModal(mode='signin'){
+    const overlay = document.createElement('div');
+    overlay.style.position='fixed'; overlay.style.inset=0; overlay.style.background='rgba(0,0,0,0.6)'; overlay.style.display='flex'; overlay.style.alignItems='center'; overlay.style.justifyContent='center'; overlay.style.zIndex=9999;
+
+    const box = document.createElement('div');
+    box.className = 'glass p-6 rounded-md';
+    box.style.width='360px';
+    box.innerHTML = `
+      <h3 class="text-lg font-semibold mb-2">${mode==='signin'?'Sign in':'Sign up'}</h3>
+      <div class="text-sm text-gray-300 mb-2">${mode==='signin'?'Enter your email & password to sign in.':'Create an account (first account -> ADMIN).'}</div>
+      <div class="space-y-2">
+        <input id="authEmail" placeholder="Email" class="p-2 rounded border w-full" />
+        <input id="authPassword" placeholder="Password" type="password" class="p-2 rounded border w-full" />
+      </div>
+      <div class="mt-4 text-right">
+        <button id="authCancel" class="p-2 rounded border mr-2">Cancel</button>
+        <button id="authSubmit" class="p-2 rounded bg-indigo-600 text-white">${mode==='signin'?'Sign in':'Sign up'}</button>
+      </div>
+      <div id="authMsg" class="text-xs text-red-400 mt-2"></div>
+    `;
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+
+    $('#authCancel', overlay).addEventListener('click', ()=> overlay.remove());
+    $('#authSubmit', overlay).addEventListener('click', async ()=> {
+      const email = $('#authEmail', overlay).value.trim();
+      const pass = $('#authPassword', overlay).value;
+      if(!email || !pass){ $('#authMsg', overlay).textContent = 'Provide email & password'; return; }
+      $('#authMsg', overlay).textContent = '';
+      try{
+        if(mode==='signup'){
+          const cred = await auth.createUserWithEmailAndPassword(email, pass);
+          const uid = cred.user.uid;
+          const usersSnap = await db.ref(PATHS.users).once('value');
+          const isFirst = !usersSnap.exists();
+          const role = isFirst ? 'admin' : 'user';
+          await db.ref(`${PATHS.users}/${uid}`).set({ email, role, created: new Date().toISOString() });
+          overlay.remove();
+        } else {
+          await auth.signInWithEmailAndPassword(email, pass);
+          overlay.remove();
+        }
+      }catch(err){
+        $('#authMsg', overlay).textContent = err.message || String(err);
+      }
+    });
+  }
+
+  // Listen for auth state changes
+  auth.onAuthStateChanged(async user => {
+    currentUser = user;
+    if(user){
+      // fetch role from DB
+      try{
+        const roleSnap = await db.ref(`${PATHS.users}/${user.uid}/role`).once('value');
+        if(roleSnap.exists()){
+          currentRole = roleSnap.val();
+        } else {
+          const usersSnap = await db.ref(PATHS.users).once('value');
+          const isFirst = !usersSnap.exists();
+          currentRole = isFirst ? 'admin' : 'user';
+          await db.ref(`${PATHS.users}/${user.uid}`).set({ email: user.email, role: currentRole, created: new Date().toISOString() });
+        }
+      }catch(e){ console.error('Role read error', e); currentRole = 'user'; }
+    } else {
+      currentRole = null;
+    }
+    buildAuthUI();
+    applyRoleUI();
+    if(user) startRealtimeListeners(); else { stopRealtimeListeners(); renderDashboardPlaceholder(); }
+  });
+
+  // UI helpers
+  function applyRoleUI(){
+    $$('[data-admin]').forEach(el => { el.style.display = (currentRole === 'admin') ? '' : 'none' });
+    $('#roleSelect').value = currentRole || 'user';
+  }
+
+  function initNav(){
+    const navButtons = $$('.nav-btn');
+    navButtons.forEach(b=>{
+      b.addEventListener('click', ()=> {
+        navButtons.forEach(x=>x.classList.remove('bg-indigo-700','text-white'));
+        b.classList.add('bg-indigo-700','text-white');
+        showView(b.dataset.view);
+      });
+    });
+    if(navButtons[0]) { navButtons[0].classList.add('bg-indigo-700','text-white'); showView('dashboard'); }
+
+    $('#mobileMenu')?.addEventListener('click', ()=> {
+      const sb = document.querySelector('.sidebar');
+      if(!sb) return;
+      sb.style.display = sb.style.display === 'block' ? 'none' : 'block';
+    });
+
+    $('#searchInput')?.addEventListener('input', e=>{
+      const q = (e.target.value || '').trim().toLowerCase();
+      if(!q) { showView(currentView); return; }
+      performSearch(q);
+    });
+
+    $('#btnExport')?.addEventListener('click', ()=> exportJSON());
+    $('#btnReset')?.addEventListener('click', async ()=> {
+      if(!confirm('Clear demo data (rooms, tenants, bookings, payments, maintenance, notices)?')) return;
+      try{
+        await db.ref().update({ rooms:null, tenants:null, bookings:null, payments:null, maintenance:null, notices:null });
+        alert('Demo data cleared.');
+      }catch(e){ alert('Reset failed: '+e.message) }
+    });
+  }
+
+  function renderDashboardPlaceholder(){
+    const area = $('#view-area');
+    area.innerHTML = `<div class="glass p-6">Please sign in to view and manage data. <div class="mt-3"><button class="p-2 rounded border" id="btnShowSignIn">Sign in</button></div></div>`;
+    $('#btnShowSignIn').addEventListener('click', ()=> showAuthModal('signin'));
+  }
+
+  // view control
+  let currentView = 'dashboard';
+  function showView(name){
+    currentView = name;
+    $('#pageTitle').textContent = name[0].toUpperCase() + name.slice(1);
+    renderView(name);
+  }
+
+  function renderView(name){
+    const area = $('#view-area');
+    area.innerHTML = '';
+    if(!currentUser){
+      renderDashboardPlaceholder();
+      return;
+    }
+    if(name === 'dashboard'){ renderDashboard(area); return; }
+    if(name === 'rooms') { renderRooms(area); return; }
+    if(name === 'tenants'){ renderTenants(area); return; }
+    if(name === 'bookings'){ renderBookings(area); return; }
+    if(name === 'payments'){ renderPayments(area); return; }
+    if(name === 'maintenance'){ renderMaintenance(area); return; }
+    if(name === 'notices'){ renderNotices(area); return; }
+    if(name === 'reports'){ renderReports(area); return; }
+    area.innerHTML = '<div class="glass p-4">Not found</div>';
+  }
+
+  // ---------- REALTIME LISTENERS ----------
+  function startRealtimeListeners(){
+    stopRealtimeListeners();
+
+    function attach(path, key){
+      const ref = db.ref(path);
+      const cb = ref.on('value', snap => {
+        const val = snap.val() || {};
+        SNAP[key] = val;
+        renderStatsGlobal();
+        // If current view uses a table, update it without replacing entire view
+        if(currentView === 'rooms') renderRooms($('#view-area'));
+        if(currentView === 'tenants') renderTenants($('#view-area'));
+        if(currentView === 'bookings') renderBookings($('#view-area'));
+        if(currentView === 'payments') renderPayments($('#view-area'));
+        if(currentView === 'maintenance') renderMaintenance($('#view-area'));
+        if(currentView === 'notices') renderNotices($('#view-area'));
+        if(currentView === 'reports') renderReports($('#view-area'));
+        updateAllCharts();
+      });
+      realtimeRefs[key] = { ref, cb };
+    }
+
+    attach(PATHS.rooms, 'rooms');
+    attach(PATHS.tenants, 'tenants');
+    attach(PATHS.bookings, 'bookings');
+    attach(PATHS.payments, 'payments');
+    attach(PATHS.maintenance, 'maintenance');
+    attach(PATHS.notices, 'notices');
+
+    if(currentUser){
+      const uref = db.ref(`${PATHS.users}/${currentUser.uid}/role`);
+      realtimeRefs['myrole'] = { ref: uref, cb: uref.on('value', snap => {
+        const r = snap.val();
+        currentRole = r || currentRole;
+        applyRoleUI();
+        buildAuthUI();
+      })};
+    }
+  }
+
+  function stopRealtimeListeners(){
+    Object.values(realtimeRefs).forEach(o=>{
+      try { o.ref.off('value', o.cb); } catch(e){}
+    });
+    realtimeRefs = {};
+  }
+
+  // Data helper transforms
+  function objectToArray(obj){
+    if(!obj) return [];
+    return Object.keys(obj).map(k => ({ id:k, ...obj[k] }));
+  }
+
+  // Stats & dashboard
+  function renderDashboard(area){
+    const tpl = document.getElementById('tpl-dashboard').content.cloneNode(true);
+    area.appendChild(tpl);
+    renderStatsGlobal();
+    buildAllCharts();
+  }
+
+  function renderStatsGlobal(){
+    const rooms = objectToArray(SNAP.rooms);
+    const tenants = objectToArray(SNAP.tenants);
+    const bookings = objectToArray(SNAP.bookings);
+    const payments = objectToArray(SNAP.payments);
+    const totalRooms = rooms.length;
+    const occ = rooms.filter(r=>r.status==='occupied').length;
+    const avail = totalRooms - occ;
+    $('#statRooms') && ($('#statRooms').textContent = totalRooms);
+    $('#statAvail') && ($('#statAvail').textContent = avail);
+    $('#statOcc') && ($('#statOcc').textContent = occ);
+    $('#statTenants') && ($('#statTenants').textContent = tenants.length);
+    const pending = Math.max(0, tenants.length - payments.length);
+    $('#statPending') && ($('#statPending').textContent = pending);
+    const income = payments.reduce((s,p)=>s+Number(p.amount||0),0);
+    $('#statIncome') && ($('#statIncome').textContent = '₹ ' + income);
+    $('#statExpected') && ($('#statExpected').textContent = '₹ ' + (bookings.reduce((s,b)=>s+Number(b.amount||0),0)));
+    const recent = bookings.slice(-6).reverse();
+    const rb = $('#recentBookings');
+    if(rb) rb.innerHTML = recent.length ? recent.map(b=>`<div class="text-sm">${b.id} • ${b.tenantName} → ${getRoomNumber(b.roomId)} • ₹${b.amount||0} • ${b.from}</div>`).join('') : 'No bookings yet.';
+  }
+
+  // Rooms view
+  function renderRooms(area){
+    // if area is element or string, ensure we have container
+    const container = (area && area.appendChild) ? area : document.getElementById('view-area');
+    container.innerHTML = `
+      <div class="glass p-4">
+        <div class="flex items-center justify-between">
+          <h3 class="font-semibold">Rooms</h3>
+          <div><button id="btnAddRoomOpen" class="p-2 rounded border" ${currentRole!=='admin'?'disabled':''}>+ New</button></div>
+        </div>
+        <div class="overflow-auto mt-3"><table class="w-full text-sm"><thead class="text-xs text-gray-400 border-b"><tr><th>Room</th><th>Type</th><th>Price</th><th>Status</th><th class="text-right">Actions</th></tr></thead><tbody id="roomsTable"></tbody></table></div>
+      </div>
+      <div class="glass p-4 mt-4" id="roomFormWrap">
+        <h4 class="font-semibold">Add Room</h4>
+        <form id="formRoom" class="grid grid-cols-1 md:grid-cols-4 gap-3 mt-2">
+          <input name="number" placeholder="Room No / Name" class="p-2 rounded border" required />
+          <select name="type" class="p-2 rounded border"><option>Single</option><option>Double</option><option>Deluxe</option></select>
+          <input name="price" type="number" placeholder="Monthly Rent (₹)" class="p-2 rounded border" required />
+          <select name="status" class="p-2 rounded border"><option value="available">Available</option><option value="occupied">Occupied</option></select>
+          <textarea name="notes" placeholder="Notes" class="p-2 rounded border md:col-span-4"></textarea>
+          <div class="md:col-span-4 text-right"><button type="reset" class="p-2 rounded border mr-2">Clear</button><button type="submit" class="p-2 rounded bg-indigo-600 text-white" ${currentRole!=='admin'?'disabled':''}>Save Room</button></div>
+        </form>
+      </div>
+    `;
+    const rooms = objectToArray(SNAP.rooms);
+    const tbody = $('#roomsTable');
+    tbody.innerHTML = '';
+    rooms.forEach(r=>{
+      const tr = document.createElement('tr'); tr.className='border-b';
+      tr.innerHTML = `<td class="py-2">${r.number}<div class="text-xs text-gray-400">${r.notes||''}</div></td><td>${r.type}</td><td>₹${r.price}</td><td>${r.status==='available'?'<span class="pill available">Available</span>':'<span class="pill occupied">Occupied</span>'}</td><td class="text-right"><button class="text-sm p-1 rounded border mr-2" onclick="editRoom('${r.id}')" ${currentRole!=='admin'?'disabled':''}>Edit</button><button class="text-sm p-1 rounded border text-red-400" onclick="deleteRoom('${r.id}')" ${currentRole!=='admin'?'disabled':''}>Delete</button></td>`;
+      tbody.appendChild(tr);
+    });
+
+    $('#formRoom')?.addEventListener('submit', async (e)=>{
+      e.preventDefault();
+      if(currentRole!=='admin'){ alert('Only admin can add rooms'); return; }
+      const fd = new FormData(e.target);
+      const newId = db.ref(PATHS.rooms).push().key;
+      const payload = { number: fd.get('number'), type: fd.get('type'), price: Number(fd.get('price')||0), status: fd.get('status'), notes: fd.get('notes') };
+      await db.ref(`${PATHS.rooms}/${newId}`).set(payload);
+      e.target.reset();
+    });
+  }
+
+  // Tenants view
+  function renderTenants(area){
+    const container = (area && area.appendChild) ? area : document.getElementById('view-area');
+    container.innerHTML = `
+      <div class="glass p-4">
+        <div class="flex items-center justify-between">
+          <h3 class="font-semibold">Tenants</h3>
+          <div><button id="btnAddTenantOpen" class="p-2 rounded border" ${currentRole!=='admin'?'disabled':''}>+ New</button></div>
+        </div>
+        <div class="overflow-auto mt-3"><table class="w-full text-sm"><thead class="text-xs text-gray-400 border-b"><tr><th>Name</th><th>Room</th><th>Phone</th><th>Move-in</th><th>Status</th><th class="text-right">Actions</th></tr></thead><tbody id="tenantsTable"></tbody></table></div>
+      </div>
+      <div class="glass p-4 mt-4">
+        <h4 class="font-semibold">Add Tenant</h4>
+        <form id="formTenant" class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-2">
+          <input name="name" placeholder="Full name" class="p-2 rounded border" required />
+          <input name="phone" placeholder="Phone" class="p-2 rounded border" />
+          <select name="room" class="p-2 rounded border" required></select>
+          <input name="moveIn" type="date" class="p-2 rounded border" />
+          <textarea name="notes" placeholder="Notes / ID" class="p-2 rounded border md:col-span-3"></textarea>
+          <div class="md:col-span-3 text-right"><button type="reset" class="p-2 rounded border mr-2">Clear</button><button type="submit" class="p-2 rounded bg-indigo-600 text-white" ${currentRole!=='admin'?'disabled':''}>Save Tenant</button></div>
+        </form>
+      </div>
+    `;
+    const tenants = objectToArray(SNAP.tenants), rooms = objectToArray(SNAP.rooms);
+    const tbody = $('#tenantsTable'); tbody.innerHTML = '';
+    tenants.forEach(t=>{
+      const tr = document.createElement('tr'); tr.className='border-b';
+      tr.innerHTML = `<td class="py-2">${t.name}</td><td>${getRoomNumber(t.roomId)}</td><td>${t.phone||''}</td><td>${t.moveIn||''}</td><td>${t.roomId?'<span class="pill occupied">Active</span>':'<span class="pill">Left</span>'}</td><td class="text-right"><button class="text-sm p-1 rounded border mr-2" onclick="viewTenant('${t.id}')">View</button><button class="text-sm p-1 rounded border text-red-400" onclick="removeTenant('${t.id}')" ${currentRole!=='admin'?'disabled':''}>Remove</button></td>`;
+      tbody.appendChild(tr);
+    });
+
+    const sel = $('select[name=room]');
+    sel.innerHTML = '';
+    rooms.forEach(r => {
+      const opt = document.createElement('option'); opt.value = r.id; opt.textContent = `${r.number} • ${r.type}`; sel.appendChild(opt);
+    });
+
+    $('#formTenant')?.addEventListener('submit', async e=>{
+      e.preventDefault();
+      if(currentRole!=='admin'){ alert('Only admin can add tenants'); return; }
+      const fd = new FormData(e.target);
+      const newId = db.ref(PATHS.tenants).push().key;
+      const payload = { name: fd.get('name'), phone: fd.get('phone'), roomId: fd.get('room'), moveIn: fd.get('moveIn') || new Date().toISOString().slice(0,10), notes: fd.get('notes') };
+      await db.ref(`${PATHS.tenants}/${newId}`).set(payload);
+      if(payload.roomId) await db.ref(`${PATHS.rooms}/${payload.roomId}/status`).set('occupied');
+      e.target.reset();
+    });
+  }
+
+  // Bookings view
+  function renderBookings(area){
+    const container = (area && area.appendChild) ? area : document.getElementById('view-area');
+    container.innerHTML = `
+      <div class="glass p-4">
+        <div class="flex items-center justify-between"><h3 class="font-semibold">Bookings</h3><div><button id="btnAddBookingOpen" class="p-2 rounded border" ${currentRole!=='admin'?'disabled':''}>+ New</button></div></div>
+        <div class="overflow-auto mt-3"><table class="w-full text-sm"><thead class="text-xs text-gray-400 border-b"><tr><th>ID</th><th>Tenant</th><th>Room</th><th>From</th><th>To</th><th>Amount</th><th class="text-right">Actions</th></tr></thead><tbody id="bookingsTable"></tbody></table></div>
+      </div>
+      <div class="glass p-4 mt-4">
+        <h4 class="font-semibold">New Booking</h4>
+        <form id="formBooking" class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-2">
+          <input name="tenantName" placeholder="Tenant full name" class="p-2 rounded border" required />
+          <select name="room" class="p-2 rounded border" required></select>
+          <input name="from" type="date" class="p-2 rounded border" required />
+          <input name="to" type="date" class="p-2 rounded border" />
+          <input name="amount" type="number" placeholder="Initial amount collected (₹)" class="p-2 rounded border" />
+          <div class="md:col-span-3 text-right"><button type="reset" class="p-2 rounded border mr-2">Clear</button><button type="submit" class="p-2 rounded bg-indigo-600 text-white" ${currentRole!=='admin'?'disabled':''}>Create Booking</button></div>
+        </form>
+      </div>
+    `;
+    const bookings = objectToArray(SNAP.bookings);
+    const tbody = $('#bookingsTable'); tbody.innerHTML = '';
+    bookings.forEach(b=>{
+      const tr = document.createElement('tr'); tr.className='border-b';
+      tr.innerHTML = `<td class="py-2">${b.id}</td><td>${b.tenantName}</td><td>${getRoomNumber(b.roomId)}</td><td>${b.from}</td><td>${b.to||'-'}</td><td>₹${b.amount||0}</td><td class="text-right"><button class="text-sm p-1 rounded border text-red-400" onclick="cancelBooking('${b.id}')" ${currentRole!=='admin'?'disabled':''}>Cancel</button></td>`;
+      tbody.appendChild(tr);
+    });
+
+    const sel = $('select[name=room]');
+    sel.innerHTML = '';
+    objectToArray(SNAP.rooms).filter(r=>r.status==='available').forEach(r=>{ const opt = document.createElement('option'); opt.value = r.id; opt.textContent = `${r.number} • ${r.type}`; sel.appendChild(opt); });
+
+    $('#formBooking')?.addEventListener('submit', async e=>{
+      e.preventDefault();
+      if(currentRole!=='admin'){ alert('Only admin can create bookings'); return; }
+      const fd = new FormData(e.target);
+      const bid = db.ref(PATHS.bookings).push().key;
+      const tenantName = fd.get('tenantName');
+      const roomId = fd.get('room');
+      const payload = { tenantName, roomId, from: fd.get('from'), to: fd.get('to') || '', amount: Number(fd.get('amount')||0) };
+      await db.ref(`${PATHS.bookings}/${bid}`).set(payload);
+      // create tenant if not exists
+      const tenantsArr = objectToArray(SNAP.tenants);
+      let existing = tenantsArr.find(t=>t.name===tenantName && t.roomId===roomId);
+      if(!existing){
+        const tid = db.ref(PATHS.tenants).push().key;
+        await db.ref(`${PATHS.tenants}/${tid}`).set({ name: tenantName, phone:'', roomId, moveIn: payload.from || new Date().toISOString().slice(0,10), notes:'' });
+      }
+      if(roomId) await db.ref(`${PATHS.rooms}/${roomId}/status`).set('occupied');
+      if(payload.amount) {
+        const pid = db.ref(PATHS.payments).push().key;
+        const tenantsNow = objectToArray((await db.ref(PATHS.tenants).once('value')).val() || {});
+        const tmatch = tenantsNow.find(t=>t.name===tenantName && t.roomId===roomId);
+        await db.ref(`${PATHS.payments}/${pid}`).set({ tenantId: tmatch ? tmatch.id : '', roomId, amount: payload.amount, date: payload.from || new Date().toISOString().slice(0,10), notes:'Booking' });
+      }
+      e.target.reset();
+    });
+  }
+
+  // Payments view
+  function renderPayments(area){
+    const container = (area && area.appendChild) ? area : document.getElementById('view-area');
+    container.innerHTML = `
+      <div class="glass p-4">
+        <h3 class="font-semibold">Payments</h3>
+        <div class="overflow-auto mt-3"><table class="w-full text-sm"><thead class="text-xs text-gray-400 border-b"><tr><th>Txn ID</th><th>Tenant</th><th>Room</th><th>Amount</th><th>Date</th><th class="text-right">Notes</th></tr></thead><tbody id="paymentsTable"></tbody></table></div>
+      </div>
+      <div class="glass p-3 mt-4">
+        <h4 class="font-semibold">Record Payment</h4>
+        <form id="formPayment" class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-2">
+          <select name="tenant" class="p-2 rounded border" required></select>
+          <input name="amount" type="number" placeholder="Amount (₹)" class="p-2 rounded border" required />
+          <input name="date" type="date" class="p-2 rounded border" />
+          <div class="md:col-span-3 text-right"><button type="reset" class="p-2 rounded border mr-2">Clear</button><button type="submit" class="p-2 rounded bg-indigo-600 text-white" ${currentRole!=='admin'?'disabled':''}>Save Payment</button></div>
+        </form>
+      </div>
+    `;
+    renderPaymentsTable();
+
+    const sel = $('select[name=tenant]'); sel.innerHTML = '';
+    objectToArray(SNAP.tenants).forEach(t => { const opt = document.createElement('option'); opt.value = t.id; opt.textContent = `${t.name} • ${getRoomNumber(t.roomId)}`; sel.appendChild(opt); });
+
+    $('#formPayment')?.addEventListener('submit', async e=>{
+      e.preventDefault();
+      if(currentRole!=='admin'){ alert('Only admin can record payments'); return; }
+      const fd = new FormData(e.target);
+      const pid = db.ref(PATHS.payments).push().key;
+      await db.ref(`${PATHS.payments}/${pid}`).set({ tenantId: fd.get('tenant'), roomId: objectToArray(SNAP.tenants).find(t=>t.id===fd.get('tenant'))?.roomId || '', amount: Number(fd.get('amount')||0), date: fd.get('date') || new Date().toISOString().slice(0,10), notes: '' });
+      e.target.reset();
+    });
+  }
+
+  function renderPaymentsTable(){
+    const tbody = $('#paymentsTable'); if(!tbody) return;
+    tbody.innerHTML = '';
+    objectToArray(SNAP.payments).forEach(p=>{
+      const tr = document.createElement('tr'); tr.className='border-b';
+      tr.innerHTML = `<td class="py-2">${p.id}</td><td>${getTenantName(p.tenantId)}</td><td>${getRoomNumber(p.roomId)}</td><td>₹${p.amount}</td><td>${p.date}</td><td class="text-right">${p.notes||''}</td>`;
+      tbody.appendChild(tr);
+    });
+  }
+
+  // Maintenance view
+  function renderMaintenance(area){
+    const container = (area && area.appendChild) ? area : document.getElementById('view-area');
+    container.innerHTML = `
+      <div class="glass p-4">
+        <div class="flex items-center justify-between"><h3 class="font-semibold">Maintenance</h3><div><button id="btnAddMaintOpen" class="p-2 rounded border" ${currentRole!=='admin'?'disabled':''}>+ New</button></div></div>
+        <div class="overflow-auto mt-3"><table class="w-full text-sm"><thead class="text-xs text-gray-400 border-b"><tr><th>ID</th><th>Room</th><th>Issue</th><th>Status</th><th>Date</th><th class="text-right">Action</th></tr></thead><tbody id="maintTable"></tbody></table></div>
+      </div>
+      <div class="glass p-3 mt-4">
+        <h4 class="font-semibold">Create Request</h4>
+        <form id="formMaint" class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-2">
+          <select name="room" class="p-2 rounded border" required></select>
+          <input name="issue" placeholder="Short issue description" class="p-2 rounded border" required />
+          <textarea name="notes" placeholder="Details / vendor / est. cost" class="p-2 rounded border md:col-span-3"></textarea>
+          <div class="md:col-span-3 text-right"><button type="reset" class="p-2 rounded border mr-2">Clear</button><button type="submit" class="p-2 rounded bg-indigo-600 text-white" ${currentRole!=='admin'?'disabled':''}>Send Request</button></div>
+        </form>
+      </div>
+    `;
+    renderMaintTable();
+    const sel = $('select[name=room]'); sel.innerHTML = '';
+    objectToArray(SNAP.rooms).forEach(r => { const opt = document.createElement('option'); opt.value = r.id; opt.textContent = `${r.number} • ${r.type}`; sel.appendChild(opt); });
+
+    $('#formMaint')?.addEventListener('submit', async e=>{
+      e.preventDefault();
+      if(currentRole!=='admin'){ alert('Only admin can create maintenance'); return; }
+      const fd = new FormData(e.target);
+      const id = db.ref(PATHS.maintenance).push().key;
+      await db.ref(`${PATHS.maintenance}/${id}`).set({ roomId: fd.get('room'), issue: fd.get('issue'), notes: fd.get('notes'), status:'open', date: new Date().toISOString().slice(0,10) });
+      e.target.reset();
+    });
+  }
+
+  function renderMaintTable(){
+    const tbody = $('#maintTable'); if(!tbody) return; tbody.innerHTML = '';
+    objectToArray(SNAP.maintenance).forEach(m=>{
+      const tr = document.createElement('tr'); tr.className='border-b';
+      tr.innerHTML = `<td class="py-2">${m.id}</td><td>${getRoomNumber(m.roomId)}</td><td>${m.issue}</td><td>${m.status}</td><td>${m.date}</td><td class="text-right">${m.status!=='resolved'?`<button class="text-sm p-1 rounded border mr-2" onclick="resolveMaint('${m.id}')" ${currentRole!=='admin'?'disabled':''}>Resolve</button>`:''}<button class="text-sm p-1 rounded border text-red-400" onclick="deleteMaint('${m.id}')" ${currentRole!=='admin'?'disabled':''}>Delete</button></td>`;
+      tbody.appendChild(tr);
+    });
+  }
+
+  // Notices view
+  function renderNotices(area){
+    const container = (area && area.appendChild) ? area : document.getElementById('view-area');
+    container.innerHTML = `
+      <div class="glass p-4">
+        <div class="flex items-center justify-between"><h3 class="font-semibold">Notices</h3><div><button id="btnAddNoticeOpen" class="p-2 rounded border" ${currentRole!=='admin'?'disabled':''}>+ Post</button></div></div>
+        <div id="noticesList" class="mt-3"></div>
+      </div>
+      <div class="glass p-3 mt-4">
+        <h4 class="font-semibold">Create Notice</h4>
+        <form id="formNotice" class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2">
+          <input name="title" placeholder="Title" class="p-2 rounded border" required />
+          <input name="audience" placeholder="Audience (All / Tenants / Staff)" class="p-2 rounded border" />
+          <textarea name="body" placeholder="Message" class="p-2 rounded border md:col-span-2"></textarea>
+          <div class="md:col-span-2 text-right"><button type="reset" class="p-2 rounded border mr-2">Clear</button><button type="submit" class="p-2 rounded bg-indigo-600 text-white" ${currentRole!=='admin'?'disabled':''}>Post Notice</button></div>
+        </form>
+      </div>
+    `;
+    renderNoticesList();
+    $('#formNotice')?.addEventListener('submit', async e=>{
+      e.preventDefault();
+      if(currentRole!=='admin'){ alert('Only admin can post notices'); return; }
+      const fd = new FormData(e.target);
+      const id = db.ref(PATHS.notices).push().key;
+      await db.ref(`${PATHS.notices}/${id}`).set({ title: fd.get('title'), audience: fd.get('audience')||'All', body: fd.get('body'), date: new Date().toISOString().slice(0,10) });
+      e.target.reset();
+    });
+  }
+
+  function renderNoticesList(){
+    const root = $('#noticesList'); if(!root) return;
+    const arr = objectToArray(SNAP.notices).slice().reverse();
+    root.innerHTML = arr.map(n=>`<div class="p-3 border rounded"><div class="text-sm font-semibold">${n.title} <span class="text-xs text-gray-400">• ${n.date}</span></div><div class="text-sm text-gray-300 mt-1">${n.body}</div></div>`).join('') || '<div class="text-sm text-gray-400">No notices yet.</div>';
+  }
+
+  // Reports view
+  function renderReports(area){
+    const container = (area && area.appendChild) ? area : document.getElementById('view-area');
+    container.innerHTML = `
+      <div class="glass p-4">
+        <h3 class="font-semibold">Reports</h3>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
+          <div class="p-3 border rounded"><div class="text-xs text-gray-400">Occupancy</div><div id="repOcc" class="font-bold text-xl mt-1">0%</div></div>
+          <div class="p-3 border rounded"><div class="text-xs text-gray-400">Monthly Collected</div><div id="repIncome" class="font-bold text-xl mt-1">₹ 0</div></div>
+          <div class="p-3 border rounded"><div class="text-xs text-gray-400">Pending Payments</div><div id="repPending" class="font-bold text-xl mt-1">0</div></div>
+        </div>
+        <div class="mt-4"><button id="btnExportCSV" class="p-2 rounded bg-sky-500 text-white" ${currentRole!=='admin'?'disabled':''}>Export CSV</button></div>
+      </div>
+    `;
+    renderStatsGlobal();
+    $('#btnExportCSV')?.addEventListener('click', ()=> exportCSVFiles());
+  }
+
+  // ---------- small render helpers ----------
+  function renderBookingsTable(){ const tbody = $('#bookingsTable'); if(!tbody) return; tbody.innerHTML = ''; objectToArray(SNAP.bookings).forEach(b=>{ const tr=document.createElement('tr'); tr.className='border-b'; tr.innerHTML=`<td class="py-2">${b.id}</td><td>${b.tenantName}</td><td>${getRoomNumber(b.roomId)}</td><td>${b.from}</td><td>${b.to||'-'}</td><td>₹${b.amount||0}</td><td class="text-right"><button class="text-sm p-1 rounded border text-red-400" onclick="cancelBooking('${b.id}')" ${currentRole!=='admin'?'disabled':''}>Cancel</button></td>`; tbody.appendChild(tr); }); }
+  function renderTenantsTable(){ const tbody = $('#tenantsTable'); if(!tbody) return; tbody.innerHTML = ''; objectToArray(SNAP.tenants).forEach(t=>{ const tr=document.createElement('tr'); tr.className='border-b'; tr.innerHTML=`<td class="py-2">${t.name}</td><td>${getRoomNumber(t.roomId)}</td><td>${t.phone||''}</td><td>${t.moveIn||''}</td><td>${t.roomId?'<span class="pill occupied">Active</span>':'<span class="pill">Left</span>'}</td><td class="text-right"><button class="text-sm p-1 rounded border mr-2" onclick="viewTenant('${t.id}')">View</button><button class="text-sm p-1 rounded border text-red-400" onclick="removeTenant('${t.id}')" ${currentRole!=='admin'?'disabled':''}>Remove</button></td>`; tbody.appendChild(tr); }); }
+
+  // ---------- CRUD functions ----------
+  window.editRoom = function(id){
+    const r = SNAP.rooms && SNAP.rooms[id];
+    if(!r){ alert('Not found'); return; }
+    showView('rooms');
+    setTimeout(()=> {
+      const f = $('#formRoom');
+      if(!f) return;
+      f.elements['number'].value = r.number;
+      f.elements['type'].value = r.type;
+      f.elements['price'].value = r.price;
+      f.elements['status'].value = r.status;
+      f.elements['notes'].value = r.notes || '';
+      // remove original so submit creates new record (simple edit flow)
+      db.ref(`${PATHS.rooms}/${id}`).remove();
+    },120);
+  };
+  window.deleteRoom = async function(id){
+    if(!confirm('Delete room?')) return;
+    await db.ref(`${PATHS.rooms}/${id}`).remove();
+    const tenantsObj = SNAP.tenants || {};
+    Object.keys(tenantsObj).forEach(tid=>{
+      if(tenantsObj[tid].roomId === id) db.ref(`${PATHS.tenants}/${tid}/roomId`).set(null);
+    });
+  };
+
+  window.viewTenant = function(id){
+    const t = SNAP.tenants && SNAP.tenants[id];
+    if(!t) return alert('Not found');
+    alert(`${t.name}\nPhone: ${t.phone}\nRoom: ${getRoomNumber(t.roomId)}\nMove in: ${t.moveIn}\nNotes: ${t.notes}`);
+  };
+
+  window.removeTenant = async function(id){
+    if(!confirm('Remove tenant (marks room available)?')) return;
+    const t = SNAP.tenants && SNAP.tenants[id];
+    if(!t) return;
+    if(t.roomId) await db.ref(`${PATHS.rooms}/${t.roomId}/status`).set('available');
+    await db.ref(`${PATHS.tenants}/${id}`).remove();
+  };
+
+  window.cancelBooking = async function(id){
+    if(!confirm('Cancel booking?')) return;
+    const b = SNAP.bookings && SNAP.bookings[id];
+    if(!b) return;
+    if(b.roomId) await db.ref(`${PATHS.rooms}/${b.roomId}/status`).set('available');
+    await db.ref(`${PATHS.bookings}/${id}`).remove();
+  };
+
+  window.resolveMaint = async function(id){
+    await db.ref(`${PATHS.maintenance}/${id}/status`).set('resolved');
+  };
+
+  window.deleteMaint = async function(id){
+    if(!confirm('Delete maintenance request?')) return;
+    await db.ref(`${PATHS.maintenance}/${id}`).remove();
+  };
+
+  // ---------- Search ----------
+  function performSearch(q){
+    const tenants = objectToArray(SNAP.tenants).filter(t=> (t.name||'').toLowerCase().includes(q));
+    const rooms = objectToArray(SNAP.rooms).filter(r=> ((r.number || '') + ' ' + (r.notes||'')).toLowerCase().includes(q));
+    $('#view-area').innerHTML = `<div class="glass p-4"><h3 class="font-semibold">Search results for "${q}"</h3>
+      <div class="mt-3"><strong>Tenants:</strong>${tenants.length?'<ul class="list-disc pl-5">'+tenants.map(t=>`<li>${t.name} • ${getRoomNumber(t.roomId)}</li>`).join('')+' </ul>':' None'}</div>
+      <div class="mt-3"><strong>Rooms:</strong>${rooms.length?'<ul class="list-disc pl-5">'+rooms.map(r=>`<li>${r.number} • ${r.type} • ₹${r.price}</li>`).join('')+'</ul>':' None'}</div></div>`;
+  }
+
+  // ---------- Charts ----------
+  function buildAllCharts(){
+    // occupancy
+    const occCtx = document.getElementById('chartOccupancy');
+    if(occCtx){
+      if(charts.occupancy) charts.occupancy.destroy();
+      const rooms = objectToArray(SNAP.rooms);
+      const occ = rooms.filter(r=>r.status==='occupied').length;
+      const avail = rooms.length - occ;
+      charts.occupancy = new Chart(occCtx, { type:'doughnut', data:{ labels:['Available','Occupied'], datasets:[{ data:[avail,occ], backgroundColor:['#10b981','#ef4444'] }] }, options:{responsive:true, maintainAspectRatio:false, plugins:{legend:{position:'bottom'}}} });
+    }
+
+    // revenue
+    const revCtx = document.getElementById('chartRevenue');
+    if(revCtx){
+      if(charts.revenue) charts.revenue.destroy();
+      const months = lastMonths(6);
+      const data = months.map(m => objectToArray(SNAP.payments).filter(p=> (p.date||'').startsWith(m)).reduce((s,p)=>s+Number(p.amount||0),0));
+      charts.revenue = new Chart(revCtx, { type:'bar', data:{ labels: months, datasets:[{ label:'Collected (₹)', data, backgroundColor:'#7c3aed' }] }, options:{responsive:true, maintainAspectRatio:false, scales:{y:{beginAtZero:true}}} });
+    }
+
+    // complaints
+    const compCtx = document.getElementById('chartComplaints');
+    if(compCtx){
+      if(charts.complaints) charts.complaints.destroy();
+      const months = lastMonths(6);
+      const data = months.map(m => objectToArray(SNAP.maintenance).filter(mm => (mm.date||'').startsWith(m)).length);
+      charts.complaints = new Chart(compCtx, { type:'line', data:{ labels: months, datasets:[{ label:'Requests', data, borderColor:'#06b6d4', fill:false, tension:0.3 }] }, options:{responsive:true, maintainAspectRatio:false, scales:{y:{beginAtZero:true}}} });
+    }
+
+    // tenants growth
+    const tCtx = document.getElementById('chartTenants');
+    if(tCtx){
+      if(charts.tenants) charts.tenants.destroy();
+      const months = lastMonths(6);
+      const data = months.map(m => objectToArray(SNAP.tenants).filter(t=> (t.moveIn||'').startsWith(m)).length);
+      let cum = 0; const cumData = data.map(v => cum += v);
+      charts.tenants = new Chart(tCtx, { type:'line', data:{ labels: months, datasets:[{ label:'Tenants (cumulative)', data: cumData, borderColor:'#a78bfa', fill:false, tension:0.3 }] }, options:{responsive:true, maintainAspectRatio:false, scales:{y:{beginAtZero:true}}} });
+    }
+  }
+
+  function updateAllCharts(){
+    try{ buildAllCharts(); }catch(e){ console.error(e); }
+  }
+
+  function lastMonths(n){
+    const arr=[]; const now = new Date();
+    for(let i=n-1;i>=0;i--){
+      const d = new Date(now.getFullYear(), now.getMonth()-i, 1);
+      arr.push(d.toISOString().slice(0,7));
+    }
+    return arr;
+  }
+
+  // ---------- Export / CSV helpers ----------
+  function exportJSON(){
+    db.ref().once('value').then(snap=>{
+      const root = snap.val() || {};
+      const payload = {};
+      Object.values(PATHS).forEach(p => payload[p] = root[p] || {});
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type:'application/json' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'comfort-stay-data.json'; a.click(); URL.revokeObjectURL(a.href);
+    });
+  }
+
+  function exportCSVFiles(){
+    function toCSV(arr, fields){
+      const header = fields.join(',') + '\n';
+      const rows = arr.map(o=> fields.map(f=> `"${String(o[f] ?? '').replace(/"/g,'""')}"`).join(',')).join('\n');
+      return header + rows;
+    }
+    const roomsArr = objectToArray(SNAP.rooms);
+    const tenantsArr = objectToArray(SNAP.tenants);
+    const bookingsArr = objectToArray(SNAP.bookings);
+    const paymentsArr = objectToArray(SNAP.payments);
+    const maintArr = objectToArray(SNAP.maintenance);
+
+    downloadBlob(toCSV(roomsArr, ['id','number','type','price','status','notes']),'rooms.csv');
+    downloadBlob(toCSV(tenantsArr, ['id','name','phone','roomId','moveIn','notes']),'tenants.csv');
+    downloadBlob(toCSV(bookingsArr,['id','tenantName','tenantId','roomId','from','to','amount']),'bookings.csv');
+    downloadBlob(toCSV(paymentsArr,['id','tenantId','roomId','amount','date','notes']),'payments.csv');
+    downloadBlob(toCSV(maintArr,['id','roomId','issue','notes','status','date']),'maintenance.csv');
+    alert('CSV files downloaded');
+  }
+  function downloadBlob(text, filename){ const blob = new Blob([text],{type:'text/csv'}); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; a.click(); URL.revokeObjectURL(a.href); }
+
+  // ---------- small helpers ----------
+  function getRoomNumber(id){ const r = SNAP.rooms && SNAP.rooms[id]; return r ? r.number : '-'; }
+  function getTenantName(id){ const t = SNAP.tenants && SNAP.tenants[id]; return t ? t.name : '-'; }
+
+  // ---------- Search initial / app boot ----------
+  function boot(){
+    initNav();
+    buildAuthUI();
+    applyRoleUI();
+  }
+
+  // make CRUD functions available globally that call DB helpers above
+  window.removeTenant = window.removeTenant;
+  boot();
+
+  </script>
+</body>
+</html>
